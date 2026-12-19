@@ -75,6 +75,11 @@ table.fl caption{text-align:left;font-weight:700;padding:4px 0 8px;font-size:15p
 table.fl th{width:132px;text-align:left;color:#4e5969;background:#fafbfc;border:1px solid var(--line);padding:7px 10px;font-weight:500;vertical-align:top}
 table.fl td{border:1px solid var(--line);padding:7px 10px;word-break:break-word;white-space:pre-wrap}
 table.fl td.gd{color:#86909c;font-size:13px}
+table.fl td.ul{color:#0a8f5b;font-weight:700;background:#f3fff9}
+.sortbar{display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-top:8px}
+.sortbar .sl{font-size:12px;color:var(--sub)}
+.sbtn{font-size:12px;border:1px solid var(--line);border-radius:16px;padding:3px 10px;background:#fff;color:#4e5969}
+.sbtn.on{background:#fff0f5;border-color:var(--pink);color:var(--pink);font-weight:700}
 .tbody{font-size:15.5px;line-height:1.9;white-space:pre-wrap;word-break:break-word;padding:4px 2px 8px}
 .imgs{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:8px;margin-top:10px}
 .imgs a{display:block;border-radius:10px;overflow:hidden;border:1px solid var(--line);background:#f2f3f5}
@@ -109,7 +114,7 @@ table.fl td.gd{color:#86909c;font-size:13px}
 <script>
 (function(){
 'use strict';
-var DATA='data/', PS=50, LIST_CHUNK=200, DCHUNK=1000;
+var DATA='data/', PS=20, LIST_CHUNK=200, DCHUNK=1000;
 function $(s,r){ return (r||document).querySelector(s); }
 function esc(s){ return String(s==null?'':s).replace(/[&<>"']/g,function(c){ return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]; }); }
 var cache={};
@@ -205,6 +210,13 @@ function renderHome(app){
     var nb=0; CATS.forEach(function(c){ nb+=c.boards.length; });
     html+='<div class="n"><b>'+nb+'</b><span>板块 · '+CATS.length+' 地区</span></div>';
     html+='</div>';
+    html+='<div class="sec"><h2>按地区浏览</h2>';
+    CATS.forEach(function(c){
+      html+='<div class="cat"><div class="cn">'+esc(c.name)+'</div><div class="chips">';
+      c.boards.forEach(function(b){ html+='<a class="chip" href="#/b/'+b.fid+'">'+esc(b.name)+'<b>'+num(b.n)+'</b></a>'; });
+      html+='</div></div>';
+    });
+    html+='</div>';
     if(recent.length){
       html+='<div class="sec"><h2>继续浏览 <small>最近看过</small></h2>';
       recent.slice(0,10).forEach(function(r){
@@ -215,37 +227,85 @@ function renderHome(app){
     html+='<div class="sec"><h2>最新帖子</h2>';
     latest.slice(0,30).forEach(function(it){ html+=cardHTML(it, it.fn); });
     html+='</div>';
-    html+='<div class="sec"><h2>按地区浏览</h2>';
-    CATS.forEach(function(c){
-      html+='<div class="cat"><div class="cn">'+esc(c.name)+'</div><div class="chips">';
-      c.boards.forEach(function(b){ html+='<a class="chip" href="#/b/'+b.fid+'">'+esc(b.name)+'<b>'+num(b.n)+'</b></a>'; });
-      html+='</div></div>';
-    });
-    html+='</div>';
     app.innerHTML=html;
     window.scrollTo(0,0);
   });
 }
+var SORT_LABEL={new:1, old:1, rep:1, view:1};
+function boardSortMode(fid){ var m=LS.get('sort.'+fid,'new'); return SORT_LABEL[m]?m:'new'; }
+function loadBoardAll(fid, b){
+  var nch=Math.max(1, b.ch||Math.ceil(b.n/LIST_CHUNK)), arr=[];
+  for(var i=0;i<nch;i++) arr.push(i);
+  return Promise.all(arr.map(function(i){ return getJSON('l-'+fid+'-'+pad(i,3)+'.json').catch(function(){ return []; }); }))
+    .then(function(parts){ var all=[]; parts.forEach(function(p){ if(p&&p.length) all=all.concat(p); }); return all; });
+}
+function sortAll(list, mode){
+  var a=list.slice();
+  if(mode==='old') a.sort(function(x,y){ return parseInt(x.i,10)-parseInt(y.i,10); });
+  else if(mode==='rep') a.sort(function(x,y){ return (y.r||0)-(x.r||0) || parseInt(y.i,10)-parseInt(x.i,10); });
+  else if(mode==='view') a.sort(function(x,y){ return (y.v||0)-(x.v||0) || parseInt(y.i,10)-parseInt(x.i,10); });
+  return a;
+}
+function sortBarHTML(mode){
+  function b(m,l){ return '<a class="sbtn'+(mode===m?' on':'')+'" data-sort="'+m+'" href="javascript:;">'+l+'</a>'; }
+  return '<div class="sortbar"><span class="sl">排序：</span>'+b('new','最新发布')+b('old','最早发布')+b('rep','最多回复')+b('view','最多浏览')+'</div>';
+}
+function bindSort(app, fid){
+  Array.prototype.forEach.call(app.querySelectorAll('.sbtn'), function(el){
+    el.addEventListener('click', function(ev){
+      ev.preventDefault();
+      LS.set('sort.'+fid, el.getAttribute('data-sort'));
+      LS.set('page.'+fid, 1);
+      renderBoard(app, fid, 1);
+    });
+  });
+}
 function renderBoard(app, fid, page){
   var b=B[fid];
-  var total=Math.max(1, Math.ceil(b.n/PS));
-  if(page<1) page=1;
-  if(page>total) page=total;
-  LS.set('page.'+fid, page);
-  LS.set('last', {type:'b', fid:fid, page:page, name:b.name, ts:new Date().toISOString()});
-  var page0=(page-1)*PS, ch=Math.floor(page0/LIST_CHUNK), off=page0%LIST_CHUNK;
-  return getJSON('l-'+fid+'-'+pad(ch,3)+'.json').catch(function(){ return null; }).then(function(arr){
-    var items=arr?arr.slice(off,off+PS):[];
+  var mode=boardSortMode(fid);
+  function draw(all){
+    var total=Math.max(1, Math.ceil(all.length/PS));
+    if(page<1) page=1;
+    if(page>total) page=total;
+    LS.set('page.'+fid, page);
+    LS.set('last', {type:'b', fid:fid, page:page, name:b.name, ts:new Date().toISOString()});
+    var items=all.slice((page-1)*PS, page*PS);
     var html='<div class="bhead"><div class="bc"><a href="#/">首页</a> › '+esc(b.cat)+' › <b>'+esc(b.name)+'</b></div>'
-      +'<div class="bt">'+esc(b.name)+'</div><div class="bs">共 '+num(b.n)+' 帖 · 第 '+page+' / '+total+' 页</div></div>';
+      +'<div class="bt">'+esc(b.name)+'</div><div class="bs">共 '+num(all.length)+' 帖 · 第 '+page+' / '+total+' 页</div>'
+      + sortBarHTML(mode) + '</div>';
     if(!items.length){ html+='<div class="sec empty">本页暂无数据</div>'; }
     else { items.forEach(function(it){ html+=cardHTML(it,''); }); }
     var href=function(p){ return '#/b/'+fid+'/'+p; };
     html+=pagerHTML(total,page,href);
     app.innerHTML=html;
     bindPager(total,href);
+    bindSort(app,fid);
     window.scrollTo(0,0);
-  });
+  }
+  if(mode==='new'){
+    var page0=(Math.max(1,page)-1)*PS, ch=Math.floor(page0/LIST_CHUNK), off=page0%LIST_CHUNK;
+    return getJSON('l-'+fid+'-'+pad(ch,3)+'.json').catch(function(){ return null; }).then(function(arr){
+      var items=arr?arr.slice(off,off+PS):[];
+      if(page<1) page=1;
+      var total=Math.max(1, Math.ceil(b.n/PS));
+      if(page>total) page=total;
+      LS.set('page.'+fid, page);
+      LS.set('last', {type:'b', fid:fid, page:page, name:b.name, ts:new Date().toISOString()});
+      var html='<div class="bhead"><div class="bc"><a href="#/">首页</a> › '+esc(b.cat)+' › <b>'+esc(b.name)+'</b></div>'
+        +'<div class="bt">'+esc(b.name)+'</div><div class="bs">共 '+num(b.n)+' 帖 · 第 '+page+' / '+total+' 页</div>'
+        + sortBarHTML(mode) + '</div>';
+      if(!items.length){ html+='<div class="sec empty">本页暂无数据</div>'; }
+      else { items.forEach(function(it){ html+=cardHTML(it,''); }); }
+      var href=function(p){ return '#/b/'+fid+'/'+p; };
+      html+=pagerHTML(total,page,href);
+      app.innerHTML=html;
+      bindPager(total,href);
+      bindSort(app,fid);
+      window.scrollTo(0,0);
+    });
+  }
+  app.innerHTML='<div class="loading">正在按「'+({old:'最早发布',rep:'最多回复',view:'最多浏览'}[mode])+'」排序，首次加载整版列表…</div>';
+  return loadBoardAll(fid, b).then(function(all){ return draw(sortAll(all, mode)); });
 }
 function renderThread(app, tid){
   var ch=pad(Math.floor(parseInt(tid,10)/DCHUNK),3);
@@ -267,9 +327,11 @@ function renderThread(app, tid){
     if(rec.fl && rec.fl.length){
       var gd={}; (rec.gd||[]).forEach(function(g){ gd[g]=1; });
       html+='<table class="fl">'+(rec.cap?'<caption>'+esc(rec.cap)+'</caption>':'');
+      var ul=rec.ul||{};
       rec.fl.forEach(function(kv){
         var k=kv[0], v=kv[1];
-        if(gd[k] || v==='') html+='<tr><th>'+esc(k)+'</th><td class="gd">'+(gd[k]?'🔒 需金币购买 / VIP 或回复后查看':'—')+'</td></tr>';
+        if(ul[k]) html+='<tr><th>'+esc(k)+'</th><td class="ul">'+esc(ul[k])+'</td></tr>';
+        else if(gd[k] || v==='') html+='<tr><th>'+esc(k)+'</th><td class="gd">'+(gd[k]?'🔒 需金币购买 / VIP 或回复后查看':'—')+'</td></tr>';
         else html+='<tr><th>'+esc(k)+'</th><td>'+esc(v)+'</td></tr>';
       });
       html+='</table>';
